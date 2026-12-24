@@ -41,6 +41,7 @@ const bird = {
   targetY: GROUND_Y * 0.45,
   hasVoice: false,
   pitchHz: null,
+  holdFrames: 0,
   wingPhase: 0
 };
 
@@ -50,13 +51,14 @@ let groundOffset = 0;
 let bgOffset = 0;
 const PIPE_SPEED = 2.6;
 
-// Playable voice & pitch tuning
-const MIN_PITCH = 95;
-const MAX_PITCH = 440;
-const VOICE_RMS_THRESHOLD = 0.024;
-const PITCH_CONFIDENCE_THRESHOLD = 0.68;
-const STEER_FACTOR = 0.085;
-const MAX_STEER_SPEED = 4.2;
+// Less-cutout voice detection + calm steering
+const MIN_PITCH = 75;
+const MAX_PITCH = 520;
+const VOICE_RMS_THRESHOLD = 0.011;
+const PITCH_CONFIDENCE_THRESHOLD = 0.44;
+const VOICE_HOLD_FRAMES = 10;
+const STEER_FACTOR = 0.08;
+const MAX_STEER_SPEED = 4.0;
 
 const clouds = [
   { x: 110, y: 76, scale: 1.0 },
@@ -81,6 +83,7 @@ function resetGame() {
   bird.targetY = GROUND_Y * 0.45;
   bird.hasVoice = false;
   bird.pitchHz = null;
+  bird.holdFrames = 0;
   pipes = [];
   pipeSpawnCounter = 45;
   state = "playing";
@@ -108,14 +111,21 @@ function triggerGameOver(reasonText) {
 async function initAudio() {
   if (micEnabled) return;
   try {
-    const stream = await navigator.mediaDevices.getUserMedia({ audio: true, video: false });
+    const stream = await navigator.mediaDevices.getUserMedia({
+      audio: {
+        echoCancellation: true,
+        noiseSuppression: true,
+        autoGainControl: true
+      },
+      video: false
+    });
     const AudioCtx = window.AudioContext || window.webkitAudioContext;
     audioCtx = new AudioCtx();
     const source = audioCtx.createMediaStreamSource(stream);
 
     analyser = audioCtx.createAnalyser();
     analyser.fftSize = 2048;
-    analyser.smoothingTimeConstant = 0.82;
+    analyser.smoothingTimeConstant = 0.8;
 
     source.connect(analyser);
     timeDomainData = new Float32Array(analyser.fftSize);
@@ -148,10 +158,11 @@ function detectPitch(buffer, sampleRate) {
     centered[i] = v;
     energy += v * v;
   }
-  if (energy < 1e-6) return { rms, freq: null };
+  if (energy < 1e-7) return { rms, freq: null };
 
-  const minLag = Math.max(2, Math.floor(sampleRate / 520));
-  const maxLag = Math.min(centered.length - 2, Math.floor(sampleRate / 75));
+  // Search lags covering ~65 Hz up to ~560 Hz
+  const minLag = Math.max(2, Math.floor(sampleRate / 560));
+  const maxLag = Math.min(centered.length - 2, Math.floor(sampleRate / 65));
 
   let bestLag = -1;
   let bestScore = -1;
@@ -192,6 +203,7 @@ function updateAudio() {
   if (!micEnabled || !analyser) {
     bird.hasVoice = false;
     bird.pitchHz = null;
+    bird.holdFrames = 0;
     pitchReadout.textContent = "Pitch: --";
     stateReadout.textContent = "Voice: Off (Dropping)";
     return;
@@ -204,7 +216,8 @@ function updateAudio() {
 
   if (freq !== null) {
     bird.hasVoice = true;
-    bird.pitchHz = bird.pitchHz ? bird.pitchHz * 0.55 + freq * 0.45 : freq;
+    bird.holdFrames = VOICE_HOLD_FRAMES;
+    bird.pitchHz = bird.pitchHz ? bird.pitchHz * 0.6 + freq * 0.4 : freq;
 
     const clamped = Math.max(MIN_PITCH, Math.min(MAX_PITCH, bird.pitchHz));
     const t = (clamped - MIN_PITCH) / (MAX_PITCH - MIN_PITCH); // 0 = low, 1 = high
@@ -216,6 +229,13 @@ function updateAudio() {
 
     pitchReadout.textContent = `Pitch: ${Math.round(bird.pitchHz)} Hz`;
     stateReadout.textContent = t < 0.35 ? "Voice: Low Pitch" : t > 0.68 ? "Voice: High Pitch" : "Voice: Mid Pitch";
+  } else if (bird.holdFrames > 0) {
+    // Hangover window prevents brief frame dropouts during continuous singing/humming
+    bird.holdFrames--;
+    bird.hasVoice = true;
+    const hzText = bird.pitchHz ? `${Math.round(bird.pitchHz)} Hz` : "--";
+    pitchReadout.textContent = `Pitch: ${hzText}`;
+    stateReadout.textContent = "Voice: Holding";
   } else {
     bird.hasVoice = false;
     bird.pitchHz = null;
@@ -283,11 +303,13 @@ function updateGame() {
 
   if (keys.up) {
     bird.hasVoice = true;
+    bird.holdFrames = VOICE_HOLD_FRAMES;
     bird.targetY = Math.max(58, bird.y - 45);
     pitchReadout.textContent = "Pitch: High (Key)";
     stateReadout.textContent = "Voice: High Pitch";
   } else if (keys.down) {
     bird.hasVoice = true;
+    bird.holdFrames = VOICE_HOLD_FRAMES;
     bird.targetY = Math.min(GROUND_Y - 50, bird.y + 45);
     pitchReadout.textContent = "Pitch: Low (Key)";
     stateReadout.textContent = "Voice: Low Pitch";
@@ -462,14 +484,12 @@ function drawMikeSantaHead() {
   gctx.fill();
   gctx.stroke();
 
-  // Pom-pom at hat tip
   gctx.fillStyle = "#ffffff";
   gctx.beginPath();
   gctx.arc(17, -7, 4.6, 0, Math.PI * 2);
   gctx.fill();
   gctx.stroke();
 
-  // Fluffy white hat trim
   gctx.fillStyle = "#ffffff";
   gctx.beginPath();
   gctx.roundRect(-16, 0, 29, 6.5, 3);
@@ -489,20 +509,17 @@ function drawMikeSantaHead() {
 }
 
 function drawGame() {
-  // Festive sky gradient
   const skyGrad = gctx.createLinearGradient(0, 0, 0, GROUND_Y);
   skyGrad.addColorStop(0, "#3b9ca8");
   skyGrad.addColorStop(1, "#c4f1f5");
   gctx.fillStyle = skyGrad;
   gctx.fillRect(0, 0, W, GROUND_Y);
 
-  // Clouds
   for (const c of clouds) {
     const cx = (((c.x - bgOffset * 0.45) % (W + 140)) + (W + 140)) % (W + 140) - 70;
     drawCloud(cx, c.y, c.scale);
   }
 
-  // Snow-dusted hills in background
   gctx.fillStyle = "#9ad49b";
   for (let x = -bgOffset; x < W + 80; x += 80) {
     gctx.beginPath();
@@ -511,7 +528,6 @@ function drawGame() {
     gctx.fill();
   }
 
-  // Gentle falling snow
   gctx.fillStyle = "rgba(255, 255, 255, 0.85)";
   for (const s of snowflakes) {
     gctx.beginPath();
@@ -519,7 +535,6 @@ function drawGame() {
     gctx.fill();
   }
 
-  // Subtle target line while steering
   if (state === "playing" && bird.hasVoice) {
     gctx.save();
     gctx.setLineDash([5, 5]);
@@ -532,7 +547,6 @@ function drawGame() {
     gctx.restore();
   }
 
-  // Classic green pipes with festive snow caps on lips
   for (const p of pipes) {
     const lipH = 24;
     const lipOverhang = 5;
@@ -551,7 +565,6 @@ function drawGame() {
     gctx.fillRect(p.x - lipOverhang, topBodyH, p.width + lipOverhang * 2, lipH);
     gctx.strokeRect(p.x - lipOverhang, topBodyH, p.width + lipOverhang * 2, lipH);
 
-    // Snow icing along bottom edge of top pipe lip
     gctx.fillStyle = "#ffffff";
     gctx.fillRect(p.x - lipOverhang + 2, topBodyH + lipH - 6, p.width + lipOverhang * 2 - 4, 5);
 
@@ -563,12 +576,10 @@ function drawGame() {
     gctx.fillRect(p.x - lipOverhang, p.bottomY, p.width + lipOverhang * 2, lipH);
     gctx.strokeRect(p.x - lipOverhang, p.bottomY, p.width + lipOverhang * 2, lipH);
 
-    // Snow cap along top edge of bottom pipe lip
     gctx.fillStyle = "#ffffff";
     gctx.fillRect(p.x - lipOverhang + 2, p.bottomY + 1, p.width + lipOverhang * 2 - 4, 6);
   }
 
-  // Classic scrolling ground with festive red/white/green ribbon band
   gctx.fillStyle = "#dfd79e";
   gctx.fillRect(0, GROUND_Y, W, GROUND_H);
 
@@ -589,7 +600,6 @@ function drawGame() {
     gctx.closePath();
     gctx.fill();
 
-    // Small festive red accent stripe
     gctx.fillStyle = "#d62828";
     gctx.beginPath();
     gctx.moveTo(gx + 22, GROUND_Y + 18);
@@ -610,7 +620,6 @@ function drawGame() {
   gctx.lineTo(W, GROUND_Y + 18);
   gctx.stroke();
 
-  // Draw Mike Wazowski with Santa hat
   drawMikeSantaHead();
 }
 
@@ -643,7 +652,6 @@ function drawVisualizer() {
     const x = i * barW;
     const y = vh - h;
 
-    // Festive palette: lime/green -> gold -> holiday red
     vctx.fillStyle = norm > 0.65 ? "#d62828" : norm > 0.3 ? "#f8d548" : "#74b816";
     vctx.fillRect(x + 1, y, Math.max(2, barW - 2), h);
   }
@@ -667,6 +675,7 @@ window.addEventListener("keydown", (e) => {
   if (e.code === "Space" && state === "playing") {
     e.preventDefault();
     bird.hasVoice = true;
+    bird.holdFrames = VOICE_HOLD_FRAMES;
     bird.targetY = Math.max(58, bird.y - 42);
   }
 });
