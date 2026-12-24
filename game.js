@@ -51,18 +51,19 @@ let groundOffset = 0;
 let bgOffset = 0;
 const PIPE_SPEED = 2.6;
 
-// Volume steering & calm sensitivity tuning
-const MIN_VOLUME_RMS = 0.014;
-const MAX_VOLUME_RMS = 0.16;
-const VOLUME_HOLD_FRAMES = 8;
-const STEER_FACTOR = 0.08;
-const MAX_STEER_SPEED = 4.0;
+// Responsive volume range + fast upward reaction
+const MIN_VOLUME_RMS = 0.012;
+const MAX_VOLUME_RMS = 0.095;
+const VOLUME_HOLD_FRAMES = 7;
+const STEER_FACTOR = 0.11;
+const MAX_STEER_SPEED = 4.6;
 
-// Automatic steady-voice ("auto-tune") stabilization state
+// Steady-voice ("auto-tune") state that yields immediately when volume rises
 const volumeHistory = [];
-const HISTORY_SIZE = 8;
-const STEADY_DELTA_THRESHOLD = 0.035;
-const STEADY_FRAMES_REQUIRED = 5;
+const HISTORY_SIZE = 4;
+const STEADY_DELTA_THRESHOLD = 0.018;
+const STEADY_FRAMES_REQUIRED = 6;
+const RISE_BREAK_THRESHOLD = 0.025;
 let steadyCounter = 0;
 let lockedVolume = null;
 
@@ -134,7 +135,7 @@ async function initAudio() {
 
     analyser = audioCtx.createAnalyser();
     analyser.fftSize = 2048;
-    analyser.smoothingTimeConstant = 0.8;
+    analyser.smoothingTimeConstant = 0.72;
 
     source.connect(analyser);
     timeDomainData = new Float32Array(analyser.fftSize);
@@ -175,40 +176,42 @@ function updateAudio() {
   if (rms >= MIN_VOLUME_RMS) {
     const rawLevel = Math.max(0, Math.min(1, (rms - MIN_VOLUME_RMS) / (MAX_VOLUME_RMS - MIN_VOLUME_RMS)));
 
-    // 1. Rolling average to smooth raw wave jitter
+    // Short rolling window so upward volume changes show up quickly
     volumeHistory.push(rawLevel);
     if (volumeHistory.length > HISTORY_SIZE) {
       volumeHistory.shift();
     }
     const avgLevel = volumeHistory.reduce((sum, v) => sum + v, 0) / volumeHistory.length;
 
-    // 2. Automatic steady-voice ("auto-tune") lock when volume stays consistent
     const prevLevel = bird.volumeLevel;
-    const change = Math.abs(avgLevel - prevLevel);
+    const roseNoticeably = avgLevel > prevLevel + RISE_BREAK_THRESHOLD;
+    const droppedNoticeably = avgLevel < prevLevel - RISE_BREAK_THRESHOLD * 1.2;
 
-    if (change <= STEADY_DELTA_THRESHOLD) {
+    if (roseNoticeably || droppedNoticeably) {
+      // Break out of steady lock immediately when the player changes volume
+      steadyCounter = 0;
+      lockedVolume = null;
+    } else if (Math.abs(avgLevel - prevLevel) <= STEADY_DELTA_THRESHOLD) {
       steadyCounter++;
     } else {
       steadyCounter = Math.max(0, steadyCounter - 2);
-      if (change > STEADY_DELTA_THRESHOLD * 2.2) {
-        lockedVolume = null;
-      }
     }
 
     let tunedLevel;
     let isAutoTuned = false;
 
-    if (steadyCounter >= STEADY_FRAMES_REQUIRED) {
+    if (!roseNoticeably && steadyCounter >= STEADY_FRAMES_REQUIRED) {
       if (lockedVolume === null) {
         lockedVolume = avgLevel;
-      } else if (Math.abs(avgLevel - lockedVolume) > 0.045) {
-        lockedVolume = lockedVolume * 0.75 + avgLevel * 0.25;
       }
-      tunedLevel = prevLevel * 0.85 + lockedVolume * 0.15;
+      tunedLevel = prevLevel * 0.75 + lockedVolume * 0.25;
       isAutoTuned = true;
+    } else if (avgLevel > prevLevel) {
+      // Fast response when raising volume
+      tunedLevel = prevLevel + (avgLevel - prevLevel) * 0.48;
     } else {
-      const smoothRate = avgLevel > prevLevel ? 0.18 : 0.24;
-      tunedLevel = prevLevel + (avgLevel - prevLevel) * smoothRate;
+      // Smooth response when lowering volume
+      tunedLevel = prevLevel + (avgLevel - prevLevel) * 0.28;
     }
 
     bird.hasVoice = true;
@@ -218,15 +221,16 @@ function updateAudio() {
     const topBound = 58;
     const bottomBound = GROUND_Y - 50;
     const desiredY = bottomBound - bird.volumeLevel * (bottomBound - topBound);
-    bird.targetY += (desiredY - bird.targetY) * 0.22;
+    const yBlend = bird.volumeLevel > prevLevel ? 0.42 : 0.28;
+    bird.targetY += (desiredY - bird.targetY) * yBlend;
 
     const pct = Math.round(bird.volumeLevel * 100);
     pitchReadout.textContent = `Volume: ${pct}%${isAutoTuned ? " (Steady)" : ""}`;
     stateReadout.textContent = isAutoTuned
       ? "Sound: Auto-Tuned Steady"
-      : pct >= 65
+      : pct >= 60
       ? "Sound: Loud (High)"
-      : pct >= 28
+      : pct >= 25
       ? "Sound: Medium"
       : "Sound: Soft (Low)";
   } else if (bird.holdFrames > 0) {
