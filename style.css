@@ -6,9 +6,9 @@
 
 body {
   min-height: 100vh;
-  background: #4ec0ca;
-  background-image: linear-gradient(180deg, #4ec0ca 0%, #8be3eb 65%, #d9f7fa 100%);
-  color: #263238;
+  background: #359aa6;
+  background-image: linear-gradient(180deg, #359aa6 0%, #7fd6e0 62%, #d8f5f8 100%);
+  color: #24211b;
   font-family: "Trebuchet MS", "Segoe UI", Arial, sans-serif;
   display: flex;
   justify-content: center;
@@ -29,22 +29,23 @@ body {
   justify-content: space-between;
   align-items: center;
   gap: 12px;
-  background: #ded895;
-  border: 3px solid #2c241b;
+  background: #e5deb0;
+  border: 3px solid #24211b;
+  border-bottom: 4px solid #b8292f;
   border-radius: 10px;
   padding: 10px 16px;
-  box-shadow: 0 4px 0 #2c241b;
+  box-shadow: 0 4px 0 #24211b;
 }
 
 .title-block h1 {
   font-size: 1.4rem;
-  letter-spacing: 1px;
-  color: #2c241b;
+  letter-spacing: 0.8px;
+  color: #24211b;
 }
 
 .title-block p {
   font-size: 0.85rem;
-  color: #4a3f31;
+  color: #463d2d;
   margin-top: 2px;
 }
 
@@ -54,8 +55,8 @@ body {
 }
 
 .score-box {
-  background: #cbb976;
-  border: 2px solid #2c241b;
+  background: #d2c688;
+  border: 2px solid #24211b;
   border-radius: 8px;
   padding: 4px 12px;
   text-align: center;
@@ -66,21 +67,21 @@ body {
   display: block;
   font-size: 0.68rem;
   font-weight: 800;
-  color: #4a3f31;
+  color: #463d2d;
 }
 
 .score-box strong {
   font-size: 1.2rem;
-  color: #2c241b;
+  color: #24211b;
 }
 
 .game-frame {
   position: relative;
-  border: 3px solid #2c241b;
+  border: 3px solid #24211b;
   border-radius: 10px;
   overflow: hidden;
-  box-shadow: 0 6px 0 #2c241b;
-  background: #70c5ce;
+  box-shadow: 0 6px 0 #24211b;
+  background: #65c2cc;
 }
 
 canvas {
@@ -92,7 +93,7 @@ canvas {
 .overlay {
   position: absolute;
   inset: 0;
-  background: rgba(38, 50, 56, 0.45);
+  background: rgba(24, 38, 46, 0.45);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -104,13 +105,14 @@ canvas {
 }
 
 .classic-panel {
-  max-width: 440px;
-  background: #ded895;
-  border: 3px solid #2c241b;
+  max-width: 445px;
+  background: #e5deb0;
+  border: 3px solid #24211b;
+  border-bottom: 5px solid #b8292f;
   border-radius: 12px;
   padding: 22px;
   text-align: center;
-  box-shadow: 0 6px 0 #2c241b;
+  box-shadow: 0 6px 0 #24211b;
   display: flex;
   flex-direction: column;
   gap: 10px;
@@ -118,20 +120,20 @@ canvas {
 
 .classic-panel h2 {
   font-size: 1.5rem;
-  color: #2c241b;
+  color: #24211b;
   letter-spacing: 0.8px;
 }
 
 .rules {
   font-size: 0.94rem;
   line-height: 1.45;
-  color: #2c241b;
+  color: #24211b;
 }
 
 .fallback {
   font-size: 0.8rem;
-  color: #554838;
-  background: #d0c87e;
+  color: #4b402f;
+  background: #d5cd94;
   border: 1.5px solid #8a7c52;
   border-radius: 8px;
   padding: 7px 10px;
@@ -140,39 +142,39 @@ canvas {
 button {
   align-self: center;
   margin-top: 4px;
-  background: #e86101;
+  background: #c92a2a;
   color: #fff;
-  border: 3px solid #2c241b;
+  border: 3px solid #24211b;
   border-radius: 8px;
   padding: 10px 24px;
   font-size: 1rem;
   font-weight: 800;
   letter-spacing: 0.6px;
   cursor: pointer;
-  box-shadow: 0 4px 0 #2c241b;
+  box-shadow: 0 4px 0 #24211b;
 }
 
 button:hover {
-  background: #f56e0c;
+  background: #e03131;
 }
 
 button:active {
   transform: translateY(2px);
-  box-shadow: 0 2px 0 #2c241b;
+  box-shadow: 0 2px 0 #24211b;
 }
 
 .mic-status {
   font-size: 0.82rem;
   font-weight: 700;
-  color: #3b5249;
+  color: #2b593f;
 }
 
 .viz-box {
-  background: #ded895;
-  border: 3px solid #2c241b;
+  background: #e5deb0;
+  border: 3px solid #24211b;
   border-radius: 10px;
   padding: 8px 12px;
-  box-shadow: 0 4px 0 #2c241b;
+  box-shadow: 0 4px 0 #24211b;
 }
 
 .viz-header {
@@ -182,12 +184,12 @@ button:active {
   gap: 8px;
   font-size: 0.8rem;
   font-weight: 800;
-  color: #2c241b;
+  color: #24211b;
   margin-bottom: 6px;
 }
 
 #visualizerCanvas {
-  border: 2px solid #2c241b;
+  border: 2px solid #24211b;
   border-radius: 6px;
-  background: #65c0c9;
+  background: #57b5bf;
 }
