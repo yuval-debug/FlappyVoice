@@ -40,7 +40,7 @@ const bird = {
   radius: 19,
   targetY: GROUND_Y * 0.45,
   hasVoice: false,
-  volumeLevel: 0, // 0.0 to 1.0
+  volumeLevel: 0,
   holdFrames: 0,
   wingPhase: 0
 };
@@ -52,11 +52,19 @@ let bgOffset = 0;
 const PIPE_SPEED = 2.6;
 
 // Volume steering & calm sensitivity tuning
-const MIN_VOLUME_RMS = 0.014; // Below this = quiet / dropping
-const MAX_VOLUME_RMS = 0.16;  // Louder than this caps at 100% height
+const MIN_VOLUME_RMS = 0.014;
+const MAX_VOLUME_RMS = 0.16;
 const VOLUME_HOLD_FRAMES = 8;
 const STEER_FACTOR = 0.08;
 const MAX_STEER_SPEED = 4.0;
+
+// Automatic steady-voice ("auto-tune") stabilization state
+const volumeHistory = [];
+const HISTORY_SIZE = 8;
+const STEADY_DELTA_THRESHOLD = 0.035;
+const STEADY_FRAMES_REQUIRED = 5;
+let steadyCounter = 0;
+let lockedVolume = null;
 
 const clouds = [
   { x: 110, y: 76, scale: 1.0 },
@@ -66,8 +74,8 @@ const clouds = [
 ];
 
 const snowflakes = Array.from({ length: 34 }, (_, idx) => ({
-  x: ((idx * 97) % W),
-  y: ((idx * 53) % GROUND_Y),
+  x: (idx * 97) % W,
+  y: (idx * 53) % GROUND_Y,
   r: 1.8 + (idx % 3) * 0.9,
   speedY: 0.55 + (idx % 4) * 0.25,
   drift: ((idx % 5) - 2) * 0.15
@@ -82,6 +90,9 @@ function resetGame() {
   bird.hasVoice = false;
   bird.volumeLevel = 0;
   bird.holdFrames = 0;
+  steadyCounter = 0;
+  lockedVolume = null;
+  volumeHistory.length = 0;
   pipes = [];
   pipeSpawnCounter = 45;
   state = "playing";
@@ -148,6 +159,9 @@ function updateAudio() {
     bird.hasVoice = false;
     bird.volumeLevel = 0;
     bird.holdFrames = 0;
+    steadyCounter = 0;
+    lockedVolume = null;
+    volumeHistory.length = 0;
     pitchReadout.textContent = "Volume: 0%";
     stateReadout.textContent = "Sound: Off (Dropping)";
     return;
@@ -159,23 +173,62 @@ function updateAudio() {
   const rms = measureVolumeRms(timeDomainData);
 
   if (rms >= MIN_VOLUME_RMS) {
-    const rawLevel = (rms - MIN_VOLUME_RMS) / (MAX_VOLUME_RMS - MIN_VOLUME_RMS);
-    const clampedLevel = Math.max(0, Math.min(1, rawLevel));
+    const rawLevel = Math.max(0, Math.min(1, (rms - MIN_VOLUME_RMS) / (MAX_VOLUME_RMS - MIN_VOLUME_RMS)));
+
+    // 1. Rolling average to smooth raw wave jitter
+    volumeHistory.push(rawLevel);
+    if (volumeHistory.length > HISTORY_SIZE) {
+      volumeHistory.shift();
+    }
+    const avgLevel = volumeHistory.reduce((sum, v) => sum + v, 0) / volumeHistory.length;
+
+    // 2. Automatic steady-voice ("auto-tune") lock when volume stays consistent
+    const prevLevel = bird.volumeLevel;
+    const change = Math.abs(avgLevel - prevLevel);
+
+    if (change <= STEADY_DELTA_THRESHOLD) {
+      steadyCounter++;
+    } else {
+      steadyCounter = Math.max(0, steadyCounter - 2);
+      if (change > STEADY_DELTA_THRESHOLD * 2.2) {
+        lockedVolume = null;
+      }
+    }
+
+    let tunedLevel;
+    let isAutoTuned = false;
+
+    if (steadyCounter >= STEADY_FRAMES_REQUIRED) {
+      if (lockedVolume === null) {
+        lockedVolume = avgLevel;
+      } else if (Math.abs(avgLevel - lockedVolume) > 0.045) {
+        lockedVolume = lockedVolume * 0.75 + avgLevel * 0.25;
+      }
+      tunedLevel = prevLevel * 0.85 + lockedVolume * 0.15;
+      isAutoTuned = true;
+    } else {
+      const smoothRate = avgLevel > prevLevel ? 0.18 : 0.24;
+      tunedLevel = prevLevel + (avgLevel - prevLevel) * smoothRate;
+    }
 
     bird.hasVoice = true;
     bird.holdFrames = VOLUME_HOLD_FRAMES;
-    bird.volumeLevel = bird.volumeLevel * 0.65 + clampedLevel * 0.35;
+    bird.volumeLevel = tunedLevel;
 
     const topBound = 58;
     const bottomBound = GROUND_Y - 50;
-
-    // Softer volume (0) -> lower height (larger y); Louder volume (1) -> higher height (smaller y)
     const desiredY = bottomBound - bird.volumeLevel * (bottomBound - topBound);
-    bird.targetY += (desiredY - bird.targetY) * 0.24;
+    bird.targetY += (desiredY - bird.targetY) * 0.22;
 
     const pct = Math.round(bird.volumeLevel * 100);
-    pitchReadout.textContent = `Volume: ${pct}%`;
-    stateReadout.textContent = pct >= 65 ? "Sound: Loud (High)" : pct >= 28 ? "Sound: Medium" : "Sound: Soft (Low)";
+    pitchReadout.textContent = `Volume: ${pct}%${isAutoTuned ? " (Steady)" : ""}`;
+    stateReadout.textContent = isAutoTuned
+      ? "Sound: Auto-Tuned Steady"
+      : pct >= 65
+      ? "Sound: Loud (High)"
+      : pct >= 28
+      ? "Sound: Medium"
+      : "Sound: Soft (Low)";
   } else if (bird.holdFrames > 0) {
     bird.holdFrames--;
     bird.hasVoice = true;
@@ -185,6 +238,9 @@ function updateAudio() {
   } else {
     bird.hasVoice = false;
     bird.volumeLevel = 0;
+    steadyCounter = 0;
+    lockedVolume = null;
+    volumeHistory.length = 0;
     pitchReadout.textContent = "Volume: 0%";
     stateReadout.textContent = "Sound: Quiet (Dropping)";
   }
@@ -267,7 +323,6 @@ function updateGame() {
     bird.vy = Math.max(-MAX_STEER_SPEED, Math.min(MAX_STEER_SPEED, rawVy));
     bird.y += bird.vy;
   } else {
-    // Quiet / no sound -> drop down toward the ground
     bird.vy = Math.min(bird.vy + 0.32, 8.8);
     bird.y += bird.vy;
   }
