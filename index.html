@@ -3,15 +3,15 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Flappy Voice &amp; Audio Visualizer</title>
+  <title>Festive Flappy Mike — Volume &amp; Audio Visualizer</title>
   <link rel="stylesheet" href="style.css" />
 </head>
 <body>
   <main class="arcade-wrap">
     <header class="top-bar">
       <div class="title-block">
-        <h1>FLAPPY VOICE</h1>
-        <p>Low pitch = lower · High pitch = higher · Stop sound = drop to ground (game over)</p>
+        <h1>FESTIVE FLAPPY MIKE</h1>
+        <p>Louder = higher · Softer = lower · Silence = drop to ground (game over)</p>
       </div>
       <div class="scoreboard">
         <div class="score-box">
@@ -30,13 +30,13 @@
 
       <div id="overlay" class="overlay">
         <div class="classic-panel">
-          <h2>FLAPPY VOICE</h2>
+          <h2>FESTIVE FLAPPY MIKE</h2>
           <p class="rules">
-            <strong>High pitch</strong> flies higher · <strong>Low pitch</strong> flies lower.<br />
-            Stop making noise and you <strong>drop down</strong>—hitting the <strong>ground</strong> or a <strong>pipe</strong> ends the game.
+            <strong>Louder volume</strong> flies higher · <strong>Softer volume</strong> flies lower.<br />
+            Go <strong>quiet</strong> and you drop down—hitting the <strong>ground</strong> or a <strong>pipe</strong> ends the game.
           </p>
           <p class="fallback">
-            No mic / testing: Hold <strong>W / Up</strong> for high, <strong>S / Down</strong> for low, or <strong>Space</strong> to hop.
+            Testing without mic: Hold <strong>W / Up</strong> for louder/higher, <strong>S / Down</strong> for softer/lower, or tap <strong>Space</strong>.
           </p>
           <button id="startBtn" type="button">START GAME</button>
           <p id="micStatus" class="mic-status">Click Start to enable microphone</p>
@@ -47,8 +47,8 @@
     <section class="viz-box" aria-label="Audio Visualizer">
       <div class="viz-header">
         <span>AUDIO VISUALIZER</span>
-        <span id="pitchReadout">Pitch: --</span>
-        <span id="stateReadout">Voice: Off (Dropping)</span>
+        <span id="pitchReadout">Volume: 0%</span>
+        <span id="stateReadout">Sound: Quiet (Dropping)</span>
       </div>
       <canvas id="visualizerCanvas" width="880" height="96"></canvas>
     </section>

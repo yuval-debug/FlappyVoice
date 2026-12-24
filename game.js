@@ -40,7 +40,7 @@ const bird = {
   radius: 19,
   targetY: GROUND_Y * 0.45,
   hasVoice: false,
-  pitchHz: null,
+  volumeLevel: 0, // 0.0 to 1.0
   holdFrames: 0,
   wingPhase: 0
 };
@@ -51,12 +51,10 @@ let groundOffset = 0;
 let bgOffset = 0;
 const PIPE_SPEED = 2.6;
 
-// Less-cutout voice detection + calm steering
-const MIN_PITCH = 75;
-const MAX_PITCH = 520;
-const VOICE_RMS_THRESHOLD = 0.011;
-const PITCH_CONFIDENCE_THRESHOLD = 0.44;
-const VOICE_HOLD_FRAMES = 10;
+// Volume steering & calm sensitivity tuning
+const MIN_VOLUME_RMS = 0.014; // Below this = quiet / dropping
+const MAX_VOLUME_RMS = 0.16;  // Louder than this caps at 100% height
+const VOLUME_HOLD_FRAMES = 8;
 const STEER_FACTOR = 0.08;
 const MAX_STEER_SPEED = 4.0;
 
@@ -82,7 +80,7 @@ function resetGame() {
   bird.vy = 0;
   bird.targetY = GROUND_Y * 0.45;
   bird.hasVoice = false;
-  bird.pitchHz = null;
+  bird.volumeLevel = 0;
   bird.holdFrames = 0;
   pipes = [];
   pipeSpawnCounter = 45;
@@ -115,7 +113,7 @@ async function initAudio() {
       audio: {
         echoCancellation: true,
         noiseSuppression: true,
-        autoGainControl: true
+        autoGainControl: false
       },
       video: false
     });
@@ -137,110 +135,58 @@ async function initAudio() {
   }
 }
 
-function detectPitch(buffer, sampleRate) {
+function measureVolumeRms(buffer) {
   let sumSq = 0;
   for (let i = 0; i < buffer.length; i++) {
     sumSq += buffer[i] * buffer[i];
   }
-  const rms = Math.sqrt(sumSq / buffer.length);
-  if (rms < VOICE_RMS_THRESHOLD) {
-    return { rms, freq: null };
-  }
-
-  let mean = 0;
-  for (let i = 0; i < buffer.length; i++) mean += buffer[i];
-  mean /= buffer.length;
-
-  const centered = new Float32Array(buffer.length);
-  let energy = 0;
-  for (let i = 0; i < buffer.length; i++) {
-    const v = buffer[i] - mean;
-    centered[i] = v;
-    energy += v * v;
-  }
-  if (energy < 1e-7) return { rms, freq: null };
-
-  // Search lags covering ~65 Hz up to ~560 Hz
-  const minLag = Math.max(2, Math.floor(sampleRate / 560));
-  const maxLag = Math.min(centered.length - 2, Math.floor(sampleRate / 65));
-
-  let bestLag = -1;
-  let bestScore = -1;
-
-  for (let lag = minLag; lag <= maxLag; lag++) {
-    let num = 0;
-    let denomA = 0;
-    let denomB = 0;
-    const limit = centered.length - lag;
-
-    for (let i = 0; i < limit; i++) {
-      const a = centered[i];
-      const b = centered[i + lag];
-      num += a * b;
-      denomA += a * a;
-      denomB += b * b;
-    }
-
-    const denom = Math.sqrt(denomA * denomB);
-    if (denom > 0) {
-      const normCorr = num / denom;
-      if (normCorr > bestScore) {
-        bestScore = normCorr;
-        bestLag = lag;
-      }
-    }
-  }
-
-  if (bestLag <= 0 || bestScore < PITCH_CONFIDENCE_THRESHOLD) {
-    return { rms, freq: null };
-  }
-
-  const freq = sampleRate / bestLag;
-  return { rms, freq };
+  return Math.sqrt(sumSq / buffer.length);
 }
 
 function updateAudio() {
   if (!micEnabled || !analyser) {
     bird.hasVoice = false;
-    bird.pitchHz = null;
+    bird.volumeLevel = 0;
     bird.holdFrames = 0;
-    pitchReadout.textContent = "Pitch: --";
-    stateReadout.textContent = "Voice: Off (Dropping)";
+    pitchReadout.textContent = "Volume: 0%";
+    stateReadout.textContent = "Sound: Off (Dropping)";
     return;
   }
 
   analyser.getFloatTimeDomainData(timeDomainData);
   analyser.getByteFrequencyData(freqData);
 
-  const { freq } = detectPitch(timeDomainData, audioCtx.sampleRate);
+  const rms = measureVolumeRms(timeDomainData);
 
-  if (freq !== null) {
+  if (rms >= MIN_VOLUME_RMS) {
+    const rawLevel = (rms - MIN_VOLUME_RMS) / (MAX_VOLUME_RMS - MIN_VOLUME_RMS);
+    const clampedLevel = Math.max(0, Math.min(1, rawLevel));
+
     bird.hasVoice = true;
-    bird.holdFrames = VOICE_HOLD_FRAMES;
-    bird.pitchHz = bird.pitchHz ? bird.pitchHz * 0.6 + freq * 0.4 : freq;
+    bird.holdFrames = VOLUME_HOLD_FRAMES;
+    bird.volumeLevel = bird.volumeLevel * 0.65 + clampedLevel * 0.35;
 
-    const clamped = Math.max(MIN_PITCH, Math.min(MAX_PITCH, bird.pitchHz));
-    const t = (clamped - MIN_PITCH) / (MAX_PITCH - MIN_PITCH); // 0 = low, 1 = high
     const topBound = 58;
     const bottomBound = GROUND_Y - 50;
 
-    const desiredY = bottomBound - t * (bottomBound - topBound);
-    bird.targetY += (desiredY - bird.targetY) * 0.25;
+    // Softer volume (0) -> lower height (larger y); Louder volume (1) -> higher height (smaller y)
+    const desiredY = bottomBound - bird.volumeLevel * (bottomBound - topBound);
+    bird.targetY += (desiredY - bird.targetY) * 0.24;
 
-    pitchReadout.textContent = `Pitch: ${Math.round(bird.pitchHz)} Hz`;
-    stateReadout.textContent = t < 0.35 ? "Voice: Low Pitch" : t > 0.68 ? "Voice: High Pitch" : "Voice: Mid Pitch";
+    const pct = Math.round(bird.volumeLevel * 100);
+    pitchReadout.textContent = `Volume: ${pct}%`;
+    stateReadout.textContent = pct >= 65 ? "Sound: Loud (High)" : pct >= 28 ? "Sound: Medium" : "Sound: Soft (Low)";
   } else if (bird.holdFrames > 0) {
-    // Hangover window prevents brief frame dropouts during continuous singing/humming
     bird.holdFrames--;
     bird.hasVoice = true;
-    const hzText = bird.pitchHz ? `${Math.round(bird.pitchHz)} Hz` : "--";
-    pitchReadout.textContent = `Pitch: ${hzText}`;
-    stateReadout.textContent = "Voice: Holding";
+    const pct = Math.round(bird.volumeLevel * 100);
+    pitchReadout.textContent = `Volume: ${pct}%`;
+    stateReadout.textContent = "Sound: Holding";
   } else {
     bird.hasVoice = false;
-    bird.pitchHz = null;
-    pitchReadout.textContent = "Pitch: --";
-    stateReadout.textContent = "Voice: Quiet (Dropping)";
+    bird.volumeLevel = 0;
+    pitchReadout.textContent = "Volume: 0%";
+    stateReadout.textContent = "Sound: Quiet (Dropping)";
   }
 }
 
@@ -303,16 +249,16 @@ function updateGame() {
 
   if (keys.up) {
     bird.hasVoice = true;
-    bird.holdFrames = VOICE_HOLD_FRAMES;
+    bird.holdFrames = VOLUME_HOLD_FRAMES;
     bird.targetY = Math.max(58, bird.y - 45);
-    pitchReadout.textContent = "Pitch: High (Key)";
-    stateReadout.textContent = "Voice: High Pitch";
+    pitchReadout.textContent = "Volume: Loud (Key)";
+    stateReadout.textContent = "Sound: Loud (High)";
   } else if (keys.down) {
     bird.hasVoice = true;
-    bird.holdFrames = VOICE_HOLD_FRAMES;
+    bird.holdFrames = VOLUME_HOLD_FRAMES;
     bird.targetY = Math.min(GROUND_Y - 50, bird.y + 45);
-    pitchReadout.textContent = "Pitch: Low (Key)";
-    stateReadout.textContent = "Voice: Low Pitch";
+    pitchReadout.textContent = "Volume: Soft (Key)";
+    stateReadout.textContent = "Sound: Soft (Low)";
   }
 
   if (bird.hasVoice) {
@@ -321,6 +267,7 @@ function updateGame() {
     bird.vy = Math.max(-MAX_STEER_SPEED, Math.min(MAX_STEER_SPEED, rawVy));
     bird.y += bird.vy;
   } else {
+    // Quiet / no sound -> drop down toward the ground
     bird.vy = Math.min(bird.vy + 0.32, 8.8);
     bird.y += bird.vy;
   }
@@ -675,7 +622,7 @@ window.addEventListener("keydown", (e) => {
   if (e.code === "Space" && state === "playing") {
     e.preventDefault();
     bird.hasVoice = true;
-    bird.holdFrames = VOICE_HOLD_FRAMES;
+    bird.holdFrames = VOLUME_HOLD_FRAMES;
     bird.targetY = Math.max(58, bird.y - 42);
   }
 });
