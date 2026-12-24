@@ -6,57 +6,81 @@
 
 body {
   min-height: 100vh;
-  background: radial-gradient(circle at top, #18324a 0%, #0b1622 70%);
-  color: #f4f8fb;
-  font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  background: #4ec0ca;
+  background-image: linear-gradient(180deg, #4ec0ca 0%, #8be3eb 65%, #d9f7fa 100%);
+  color: #263238;
+  font-family: "Trebuchet MS", "Segoe UI", Arial, sans-serif;
   display: flex;
   justify-content: center;
   align-items: center;
   padding: 16px;
 }
 
-.app {
+.arcade-wrap {
   width: 100%;
-  max-width: 932px;
+  max-width: 904px;
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 10px;
 }
 
-.hud {
+.top-bar {
   display: flex;
   justify-content: space-between;
   align-items: center;
   gap: 12px;
-  background: rgba(15, 31, 46, 0.85);
-  border: 1px solid rgba(255, 255, 255, 0.12);
-  border-radius: 12px;
-  padding: 12px 18px;
+  background: #ded895;
+  border: 3px solid #2c241b;
+  border-radius: 10px;
+  padding: 10px 16px;
+  box-shadow: 0 4px 0 #2c241b;
 }
 
-h1 {
-  font-size: 1.35rem;
+.title-block h1 {
+  font-size: 1.4rem;
+  letter-spacing: 1px;
+  color: #2c241b;
 }
 
-.subtitle {
-  font-size: 0.9rem;
-  color: #b8cde0;
+.title-block p {
+  font-size: 0.85rem;
+  color: #4a3f31;
   margin-top: 2px;
 }
 
-.stats {
+.scoreboard {
   display: flex;
-  gap: 16px;
-  font-weight: 700;
-  font-size: 1.05rem;
+  gap: 10px;
 }
 
-.stage-wrap {
+.score-box {
+  background: #cbb976;
+  border: 2px solid #2c241b;
+  border-radius: 8px;
+  padding: 4px 12px;
+  text-align: center;
+  min-width: 72px;
+}
+
+.score-box .label {
+  display: block;
+  font-size: 0.68rem;
+  font-weight: 800;
+  color: #4a3f31;
+}
+
+.score-box strong {
+  font-size: 1.2rem;
+  color: #2c241b;
+}
+
+.game-frame {
   position: relative;
-  border-radius: 14px;
+  border: 3px solid #2c241b;
+  border-radius: 10px;
   overflow: hidden;
-  border: 1px solid rgba(255, 255, 255, 0.16);
-  box-shadow: 0 16px 40px rgba(0, 0, 0, 0.45);
+  box-shadow: 0 6px 0 #2c241b;
+  background: #70c5ce;
 }
 
 canvas {
@@ -68,78 +92,102 @@ canvas {
 .overlay {
   position: absolute;
   inset: 0;
-  background: rgba(8, 17, 27, 0.72);
-  backdrop-filter: blur(4px);
+  background: rgba(38, 50, 56, 0.45);
   display: flex;
   align-items: center;
   justify-content: center;
-  padding: 20px;
+  padding: 16px;
 }
 
 .overlay.hidden {
   display: none;
 }
 
-.card {
-  max-width: 480px;
-  background: #13283c;
-  border: 1px solid rgba(255, 255, 255, 0.16);
-  border-radius: 14px;
-  padding: 24px;
+.classic-panel {
+  max-width: 440px;
+  background: #ded895;
+  border: 3px solid #2c241b;
+  border-radius: 12px;
+  padding: 22px;
   text-align: center;
+  box-shadow: 0 6px 0 #2c241b;
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 10px;
 }
 
-.card p {
-  color: #d6e6f5;
+.classic-panel h2 {
+  font-size: 1.5rem;
+  color: #2c241b;
+  letter-spacing: 0.8px;
+}
+
+.rules {
+  font-size: 0.94rem;
   line-height: 1.45;
-  font-size: 0.95rem;
+  color: #2c241b;
 }
 
-.hint {
-  font-size: 0.84rem !important;
-  color: #9ec0de !important;
+.fallback {
+  font-size: 0.8rem;
+  color: #554838;
+  background: #d0c87e;
+  border: 1.5px solid #8a7c52;
+  border-radius: 8px;
+  padding: 7px 10px;
 }
 
 button {
+  align-self: center;
   margin-top: 4px;
-  background: linear-gradient(135deg, #e63946, #c1121f);
+  background: #e86101;
   color: #fff;
-  border: none;
-  border-radius: 10px;
-  padding: 12px 20px;
+  border: 3px solid #2c241b;
+  border-radius: 8px;
+  padding: 10px 24px;
   font-size: 1rem;
-  font-weight: 700;
+  font-weight: 800;
+  letter-spacing: 0.6px;
   cursor: pointer;
+  box-shadow: 0 4px 0 #2c241b;
 }
 
 button:hover {
-  filter: brightness(1.08);
+  background: #f56e0c;
 }
 
-.status {
-  font-size: 0.85rem !important;
-  color: #ffd166 !important;
+button:active {
+  transform: translateY(2px);
+  box-shadow: 0 2px 0 #2c241b;
 }
 
-.audio-panel {
-  background: rgba(15, 31, 46, 0.85);
-  border: 1px solid rgba(255, 255, 255, 0.12);
-  border-radius: 12px;
-  padding: 10px 14px;
+.mic-status {
+  font-size: 0.82rem;
+  font-weight: 700;
+  color: #3b5249;
 }
 
-.meter-row {
+.viz-box {
+  background: #ded895;
+  border: 3px solid #2c241b;
+  border-radius: 10px;
+  padding: 8px 12px;
+  box-shadow: 0 4px 0 #2c241b;
+}
+
+.viz-header {
   display: flex;
   justify-content: space-between;
-  font-size: 0.88rem;
-  color: #cfe0ef;
-  margin-bottom: 8px;
+  flex-wrap: wrap;
+  gap: 8px;
+  font-size: 0.8rem;
+  font-weight: 800;
+  color: #2c241b;
+  margin-bottom: 6px;
 }
 
 #visualizerCanvas {
-  border-radius: 8px;
-  background: #09131e;
+  border: 2px solid #2c241b;
+  border-radius: 6px;
+  background: #65c0c9;
 }

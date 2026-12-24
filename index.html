@@ -3,53 +3,57 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Festive Pitch Flappy + Audio Visualizer</title>
+  <title>Flappy Voice &amp; Audio Visualizer</title>
   <link rel="stylesheet" href="style.css" />
 </head>
 <body>
-  <main class="app">
-    <header class="hud">
-      <div>
-        <h1>Festive Voice Flappy</h1>
-        <p class="subtitle">Low pitch = lower · High pitch = higher · Quiet/breath = bounce off pipes</p>
+  <main class="arcade-wrap">
+    <header class="top-bar">
+      <div class="title-block">
+        <h1>FLAPPY VOICE</h1>
+        <p>Low pitch = lower · High pitch = higher · Stop sound = drop to ground (game over)</p>
       </div>
-      <div class="stats">
-        <span id="score">Score: 0</span>
-        <span id="best">Best: 0</span>
+      <div class="scoreboard">
+        <div class="score-box">
+          <span class="label">SCORE</span>
+          <strong id="score">0</strong>
+        </div>
+        <div class="score-box">
+          <span class="label">BEST</span>
+          <strong id="best">0</strong>
+        </div>
       </div>
     </header>
 
-    <div class="stage-wrap">
-      <canvas id="gameCanvas" width="900" height="520"></canvas>
+    <div class="game-frame">
+      <canvas id="gameCanvas" width="880" height="500"></canvas>
 
       <div id="overlay" class="overlay">
-        <div class="card">
-          <h2>Ready to Sing &amp; Fly?</h2>
-          <p>
-            Use your voice to steer vertically: <strong>low notes</strong> dip down,
-            <strong>high notes</strong> climb up. Drop quiet to <strong>catch your breath</strong>
-            and bounce safely off obstacles instead of dying.
+        <div class="classic-panel">
+          <h2>FLAPPY VOICE</h2>
+          <p class="rules">
+            <strong>High pitch</strong> flies higher · <strong>Low pitch</strong> flies lower.<br />
+            Stop making noise and you <strong>drop down</strong>—hitting the <strong>ground</strong> or a <strong>pipe</strong> ends the game.
           </p>
-          <p class="hint">
-            Fallback controls: Hold <strong>Up / W</strong> to aim high, <strong>Down / S</strong> to aim low, or click/tap to test.
+          <p class="fallback">
+            No mic / testing: Hold <strong>W / Up</strong> for high, <strong>S / Down</strong> for low, or <strong>Space</strong> to hop.
           </p>
-          <button id="startBtn" type="button">Enable Mic &amp; Start</button>
-          <p id="micStatus" class="status">Microphone not started yet</p>
+          <button id="startBtn" type="button">START GAME</button>
+          <p id="micStatus" class="mic-status">Click Start to enable microphone</p>
         </div>
       </div>
     </div>
 
-    <section class="audio-panel" aria-label="Audio Visualizer and Pitch Readout">
-      <div class="meter-row">
-        <span>Pitch Target: <strong id="pitchReadout">--</strong></span>
-        <span>Breath / Volume: <strong id="breathReadout">Quiet (Safe Bounce)</strong></span>
+    <section class="viz-box" aria-label="Audio Visualizer">
+      <div class="viz-header">
+        <span>AUDIO VISUALIZER</span>
+        <span id="pitchReadout">Pitch: --</span>
+        <span id="stateReadout">Voice: Off (Dropping)</span>
       </div>
-      <canvas id="visualizerCanvas" width="900" height="110"></canvas>
+      <canvas id="visualizerCanvas" width="880" height="96"></canvas>
     </section>
   </main>
 
   <script src="game.js"></script>
 </body>
 </html>
-
-

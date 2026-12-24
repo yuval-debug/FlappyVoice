@@ -10,81 +10,102 @@ const micStatus = document.getElementById("micStatus");
 const scoreEl = document.getElementById("score");
 const bestEl = document.getElementById("best");
 const pitchReadout = document.getElementById("pitchReadout");
-const breathReadout = document.getElementById("breathReadout");
+const stateReadout = document.getElementById("stateReadout");
 
 const W = gameCanvas.width;
 const H = gameCanvas.height;
+const GROUND_H = 74;
+const GROUND_Y = H - GROUND_H;
 
-// Audio state
+// Audio setup
 let audioCtx = null;
 let analyser = null;
 let timeDomainData = null;
 let freqData = null;
 let micEnabled = false;
 
-// Keyboard fallback state
+// Keyboard fallback
 const keys = { up: false, down: false };
 
 // Game state
 let state = "menu"; // "menu" | "playing" | "gameover"
 let score = 0;
-let bestScore = Number(localStorage.getItem("festivePitchBest") || 0);
-bestEl.textContent = `Best: ${bestScore}`;
+let bestScore = Number(localStorage.getItem("flappyVoiceBest") || 0);
+bestEl.textContent = String(bestScore);
 
-const player = {
-  x: 170,
-  y: H / 2,
+const bird = {
+  x: 175,
+  y: GROUND_Y * 0.45,
   vy: 0,
-  radius: 18,
-  targetY: H / 2,
+  radius: 16,
+  targetY: GROUND_Y * 0.45,
   hasVoice: false,
   pitchHz: null,
-  bounceCooldown: 0
+  wingPhase: 0
 };
 
 let pipes = [];
-let pipeTimer = 0;
-let scrollSpeed = 2.8;
+let pipeSpawnCounter = 0;
+let groundOffset = 0;
+let bgOffset = 0;
+const PIPE_SPEED = 2.7;
 
-// Festive snow particles
-const snow = Array.from({ length: 45 }, () => ({
-  x: Math.random() * W,
-  y: Math.random() * H,
-  r: 1.5 + Math.random() * 2.5,
-  speedY: 0.6 + Math.random() * 1.4,
-  driftX: -0.4 + Math.random() * 0.8
-}));
+// Low and high pitch boundaries (Hz)
+// Lowered threshold & normalized correlation so low notes register reliably
+const MIN_PITCH = 85;
+const MAX_PITCH = 380;
+const VOICE_RMS_THRESHOLD = 0.012;
 
-// Pitch range (Hz) mapped from bottom (low pitch) to top (high pitch)
-const MIN_PITCH = 120;
-const MAX_PITCH = 420;
-const VOICE_RMS_THRESHOLD = 0.022;
+const clouds = [
+  { x: 110, y: 78, scale: 1.0 },
+  { x: 370, y: 54, scale: 0.8 },
+  { x: 640, y: 92, scale: 1.1 },
+  { x: 820, y: 62, scale: 0.75 }
+];
 
 function resetGame() {
   score = 0;
-  scoreEl.textContent = "Score: 0";
-  player.y = H / 2;
-  player.vy = 0;
-  player.targetY = H / 2;
-  player.bounceCooldown = 0;
+  scoreEl.textContent = "0";
+  bird.y = GROUND_Y * 0.45;
+  bird.vy = 0;
+  bird.targetY = GROUND_Y * 0.45;
+  bird.hasVoice = false;
+  bird.pitchHz = null;
   pipes = [];
-  pipeTimer = 40;
-  scrollSpeed = 2.8;
+  pipeSpawnCounter = 45;
   state = "playing";
   overlay.classList.add("hidden");
+}
+
+function triggerGameOver(reasonText) {
+  if (state === "gameover") return;
+  state = "gameover";
+  bird.vy = 0;
+
+  if (score > bestScore) {
+    bestScore = score;
+    localStorage.setItem("flappyVoiceBest", String(bestScore));
+    bestEl.textContent = String(bestScore);
+  }
+
+  overlay.querySelector("h2").textContent = "GAME OVER";
+  overlay.querySelector(".rules").innerHTML =
+    `${reasonText}<br />Score: <strong>${score}</strong> · Best: <strong>${bestScore}</strong>`;
+  startBtn.textContent = "PLAY AGAIN";
+  overlay.classList.remove("hidden");
 }
 
 async function initAudio() {
   if (micEnabled) return;
   try {
     const stream = await navigator.mediaDevices.getUserMedia({ audio: true, video: false });
-    const AudioContextClass = window.AudioContext || window.webkitAudioContext;
-    audioCtx = new AudioContextClass();
+    const AudioCtx = window.AudioContext || window.webkitAudioContext;
+    audioCtx = new AudioCtx();
     const source = audioCtx.createMediaStreamSource(stream);
 
     analyser = audioCtx.createAnalyser();
     analyser.fftSize = 2048;
-    analyser.smoothingTimeConstant = 0.82;
+    analyser.smoothingTimeConstant = 0.75;
 
     source.connect(analyser);
     timeDomainData = new Float32Array(analyser.fftSize);
@@ -92,110 +113,126 @@ async function initAudio() {
     micEnabled = true;
     micStatus.textContent = "Microphone active!";
   } catch (err) {
-    micStatus.textContent = "Mic blocked/unavailable — using keyboard/click fallback.";
+    micStatus.textContent = "Mic unavailable — use W/S, Up/Down, or Space.";
   }
 }
 
-// Autocorrelation pitch detector (in Hz)
+// Normalized autocorrelation so low frequencies (larger lag) are not penalized
 function detectPitch(buffer, sampleRate) {
-  let rms = 0;
+  let sumSq = 0;
   for (let i = 0; i < buffer.length; i++) {
-    rms += buffer[i] * buffer[i];
+    sumSq += buffer[i] * buffer[i];
   }
-  rms = Math.sqrt(rms / buffer.length);
-
+  const rms = Math.sqrt(sumSq / buffer.length);
   if (rms < VOICE_RMS_THRESHOLD) {
     return { rms, freq: null };
   }
 
-  // Trim silence edges
-  let start = 0;
-  let end = buffer.length - 1;
-  const trimThreshold = 0.2;
-  while (start < end && Math.abs(buffer[start]) < trimThreshold) start++;
-  while (end > start && Math.abs(buffer[end]) < trimThreshold) end--;
+  // Remove DC offset
+  let mean = 0;
+  for (let i = 0; i < buffer.length; i++) mean += buffer[i];
+  mean /= buffer.length;
 
-  const trimmed = buffer.slice(start, end + 1);
-  const size = trimmed.length;
-  const corr = new Float32Array(size);
-
-  for (let lag = 0; lag < size; lag++) {
-    let sum = 0;
-    for (let i = 0; i < size - lag; i++) {
-      sum += trimmed[i] * trimmed[i + lag];
-    }
-    corr[lag] = sum;
+  const centered = new Float32Array(buffer.length);
+  let energy = 0;
+  for (let i = 0; i < buffer.length; i++) {
+    const v = buffer[i] - mean;
+    centered[i] = v;
+    energy += v * v;
   }
+  if (energy < 1e-6) return { rms, freq: null };
 
-  // Find first dip then highest peak
-  let dip = 0;
-  while (dip < size - 1 && corr[dip] > corr[dip + 1]) dip++;
+  // Search lags covering ~75 Hz up to ~480 Hz
+  const minLag = Math.max(2, Math.floor(sampleRate / 480));
+  const maxLag = Math.min(centered.length - 2, Math.floor(sampleRate / 75));
 
-  let maxVal = -1;
   let bestLag = -1;
-  for (let lag = dip; lag < size; lag++) {
-    if (corr[lag] > maxVal) {
-      maxVal = corr[lag];
-      bestLag = lag;
+  let bestScore = -1;
+
+  for (let lag = minLag; lag <= maxLag; lag++) {
+    let num = 0;
+    let denomA = 0;
+    let denomB = 0;
+    const limit = centered.length - lag;
+
+    for (let i = 0; i < limit; i++) {
+      const a = centered[i];
+      const b = centered[i + lag];
+      num += a * b;
+      denomA += a * a;
+      denomB += b * b;
+    }
+
+    const denom = Math.sqrt(denomA * denomB);
+    if (denom > 0) {
+      const normCorr = num / denom;
+      if (normCorr > bestScore) {
+        bestScore = normCorr;
+        bestLag = lag;
+      }
     }
   }
 
-  if (bestLag <= 0) return { rms, freq: null };
-  const freq = sampleRate / bestLag;
-  if (freq < 75 || freq > 900) return { rms, freq: null };
+  if (bestLag <= 0 || bestScore < 0.55) {
+    return { rms, freq: null };
+  }
 
+  const freq = sampleRate / bestLag;
   return { rms, freq };
 }
 
-function updateAudioAnalysis() {
+function updateAudio() {
   if (!micEnabled || !analyser) {
-    player.hasVoice = false;
-    player.pitchHz = null;
+    bird.hasVoice = false;
+    bird.pitchHz = null;
+    pitchReadout.textContent = "Pitch: --";
+    stateReadout.textContent = "Voice: Off (Dropping)";
     return;
   }
 
   analyser.getFloatTimeDomainData(timeDomainData);
   analyser.getByteFrequencyData(freqData);
 
-  const { rms, freq } = detectPitch(timeDomainData, audioCtx.sampleRate);
+  const { freq } = detectPitch(timeDomainData, audioCtx.sampleRate);
 
-  if (freq && rms >= VOICE_RMS_THRESHOLD) {
-    player.hasVoice = true;
-    player.pitchHz = player.pitchHz ? player.pitchHz * 0.7 + freq * 0.3 : freq;
+  if (freq !== null) {
+    bird.hasVoice = true;
+    bird.pitchHz = bird.pitchHz ? bird.pitchHz * 0.65 + freq * 0.35 : freq;
 
-    // Normalize pitch: low pitch -> near bottom (1.0), high pitch -> near top (0.0)
-    const clamped = Math.max(MIN_PITCH, Math.min(MAX_PITCH, player.pitchHz));
-    const ratio = (clamped - MIN_PITCH) / (MAX_PITCH - MIN_PITCH); // 0 = low, 1 = high
-    const margin = 52;
-    player.targetY = (H - margin) - ratio * (H - margin * 2);
+    const clamped = Math.max(MIN_PITCH, Math.min(MAX_PITCH, bird.pitchHz));
+    const t = (clamped - MIN_PITCH) / (MAX_PITCH - MIN_PITCH); // 0 = low, 1 = high
+    const topBound = 46;
+    const bottomBound = GROUND_Y - 46;
 
-    pitchReadout.textContent = `${Math.round(player.pitchHz)} Hz`;
-    breathReadout.textContent = "Voiced (Steering)";
+    // Low pitch -> lower height (larger y); High pitch -> higher height (smaller y)
+    bird.targetY = bottomBound - t * (bottomBound - topBound);
+
+    pitchReadout.textContent = `Pitch: ${Math.round(bird.pitchHz)} Hz`;
+    stateReadout.textContent = t < 0.35 ? "Voice: Low Pitch" : t > 0.68 ? "Voice: High Pitch" : "Voice: Mid Pitch";
   } else {
-    player.hasVoice = false;
-    player.pitchHz = null;
-    pitchReadout.textContent = "--";
-    breathReadout.textContent = rms >= VOICE_RMS_THRESHOLD * 0.6 ? "Soft / Breathing (Safe Bounce)" : "Quiet / Breath (Safe Bounce)";
+    bird.hasVoice = false;
+    bird.pitchHz = null;
+    pitchReadout.textContent = "Pitch: --";
+    stateReadout.textContent = "Voice: Quiet (Dropping)";
   }
 }
 
 function spawnPipe() {
-  const gapHeight = 148;
-  const minCenter = 110;
-  const maxCenter = H - 110;
-  const gapCenter = minCenter + Math.random() * (maxCenter - minCenter);
+  const gap = 144;
+  const minCenter = 105;
+  const maxCenter = GROUND_Y - 105;
+  const center = minCenter + Math.random() * (maxCenter - minCenter);
 
   pipes.push({
-    x: W + 30,
-    width: 68,
-    topHeight: gapCenter - gapHeight / 2,
-    bottomY: gapCenter + gapHeight / 2,
+    x: W + 24,
+    width: 66,
+    topH: center - gap / 2,
+    bottomY: center + gap / 2,
     passed: false
   });
 }
 
-// Circle-vs-rect helper
-function circleIntersectsRect(cx, cy, r, rx, ry, rw, rh) {
+function circleRectHit(cx, cy, r, rx, ry, rw, rh) {
   const closestX = Math.max(rx, Math.min(cx, rx + rw));
   const closestY = Math.max(ry, Math.min(cy, ry + rh));
   const dx = cx - closestX;
@@ -204,183 +241,257 @@ function circleIntersectsRect(cx, cy, r, rx, ry, rw, rh) {
 }
 
 function updateGame() {
-  // Snow always animates
-  for (const flake of snow) {
-    flake.x += flake.driftX;
-    flake.y += flake.speedY;
-    if (flake.y > H) {
-      flake.y = -5;
-      flake.x = Math.random() * W;
-    }
-    if (flake.x < 0) flake.x = W;
-    if (flake.x > W) flake.x = 0;
+  updateAudio();
+
+  if (state === "menu") {
+    bird.y = GROUND_Y * 0.45 + Math.sin(Date.now() * 0.005) * 8;
+    bird.wingPhase += 0.14;
+    groundOffset = (groundOffset + PIPE_SPEED * 0.6) % 36;
+    bgOffset = (bgOffset + 0.4) % W;
+    return;
   }
 
-  updateAudioAnalysis();
-
-  if (state !== "playing") return;
-
-  if (player.bounceCooldown > 0) {
-    player.bounceCooldown--;
+  if (state === "gameover") {
+    // Keep bird resting cleanly on ground if it dropped there; never move pipes
+    return;
   }
 
-  // Keyboard fallback overrides targetY when pressed
+  // Active gameplay: scroll scenery & ground left
+  groundOffset = (groundOffset + PIPE_SPEED) % 36;
+  bgOffset = (bgOffset + 0.65) % W;
+  bird.wingPhase += bird.hasVoice ? 0.26 : 0.08;
+
+  // Manual keyboard override if user holds up/down
   if (keys.up) {
-    player.hasVoice = true;
-    player.targetY = 60;
-    pitchReadout.textContent = "Key High";
-    breathReadout.textContent = "Manual High";
+    bird.hasVoice = true;
+    bird.targetY = 48;
+    pitchReadout.textContent = "Pitch: High (Key)";
+    stateReadout.textContent = "Voice: High Pitch";
   } else if (keys.down) {
-    player.hasVoice = true;
-    player.targetY = H - 60;
-    pitchReadout.textContent = "Key Low";
-    breathReadout.textContent = "Manual Low";
+    bird.hasVoice = true;
+    bird.targetY = GROUND_Y - 48;
+    pitchReadout.textContent = "Pitch: Low (Key)";
+    stateReadout.textContent = "Voice: Low Pitch";
   }
 
-  if (player.hasVoice && player.bounceCooldown === 0) {
-    // Smoothly pull toward pitch-mapped height
-    const diff = player.targetY - player.y;
-    player.vy = diff * 0.14;
-    player.y += player.vy;
+  if (bird.hasVoice) {
+    // Steer toward pitch-selected height
+    const delta = bird.targetY - bird.y;
+    bird.vy = delta * 0.16;
+    bird.y += bird.vy;
   } else {
-    // When quiet / out of breath, gently glide/sink without abrupt death
-    player.vy = Math.min(player.vy + 0.18, 3.2);
-    player.y += player.vy;
+    // Stop making noise -> drop down due to gravity
+    bird.vy = Math.min(bird.vy + 0.34, 9.5);
+    bird.y += bird.vy;
   }
 
-  // Keep within floor & ceiling
-  if (player.y < player.radius + 10) {
-    player.y = player.radius + 10;
-    player.vy = 0.5;
-  }
-  if (player.y > H - player.radius - 10) {
-    player.y = H - player.radius - 10;
-    player.vy = -1.5;
+  // Ceiling clamp
+  if (bird.y - bird.radius < 6) {
+    bird.y = bird.radius + 6;
+    bird.vy = Math.max(0, bird.vy);
   }
 
-  // Spawn & move festive tubes
-  pipeTimer--;
-  if (pipeTimer <= 0) {
+  // Ground collision -> ends the game
+  if (bird.y + bird.radius >= GROUND_Y) {
+    bird.y = GROUND_Y - bird.radius;
+    triggerGameOver("You dropped onto the ground!");
+    return;
+  }
+
+  // Spawn and scroll pipes (pipes never move vertically or get pushed)
+  pipeSpawnCounter--;
+  if (pipeSpawnCounter <= 0) {
     spawnPipe();
-    pipeTimer = 115;
+    pipeSpawnCounter = 118;
   }
 
   for (let i = pipes.length - 1; i >= 0; i--) {
     const p = pipes[i];
-    p.x -= scrollSpeed;
+    p.x -= PIPE_SPEED;
 
-    const hitTop = circleIntersectsRect(player.x, player.y, player.radius, p.x, 0, p.width, p.topHeight);
-    const hitBottom = circleIntersectsRect(player.x, player.y, player.radius, p.x, p.bottomY, p.width, H - p.bottomY);
+    const hitTop = circleRectHit(bird.x, bird.y, bird.radius - 2, p.x, 0, p.width, p.topH);
+    const hitBottom = circleRectHit(bird.x, bird.y, bird.radius - 2, p.x, p.bottomY, p.width, GROUND_Y - p.bottomY);
 
     if (hitTop || hitBottom) {
-      // Running out of breath (quiet / no active voice) bounces off the tube safely!
-      if (!player.hasVoice || player.bounceCooldown > 0) {
-        p.x += scrollSpeed + 6;
-        player.vy = player.y < H / 2 ? 3.6 : -3.6;
-        player.y += player.vy;
-        player.bounceCooldown = 14;
-      } else {
-        // Colliding while actively singing/steering ends the run
-        state = "gameover";
-        if (score > bestScore) {
-          bestScore = score;
-          localStorage.setItem("festivePitchBest", String(bestScore));
-          bestEl.textContent = `Best: ${bestScore}`;
-        }
-        overlay.querySelector("h2").textContent = "Bumped While Steering!";
-        overlay.querySelector("p").innerHTML =
-          `Final score: <strong>${score}</strong>. Tip: drop quiet to catch your breath and bounce off tubes safely.`;
-        startBtn.textContent = "Play Again";
-        overlay.classList.remove("hidden");
+      triggerGameOver("You hit a pipe!");
+      return;
+    }
+
+    if (!p.passed && p.x + p.width < bird.x) {
+      p.passed = true;
+      score++;
+      scoreEl.textContent = String(score);
+      if (score > bestScore) {
+        bestScore = score;
+        bestEl.textContent = String(bestScore);
       }
     }
 
-    if (!p.passed && p.x + p.width < player.x) {
-      p.passed = true;
-      score++;
-      scoreEl.textContent = `Score: ${score}`;
-      scrollSpeed = Math.min(4.8, 2.8 + score * 0.04);
-    }
-
-    if (p.x + p.width < -40) {
+    if (p.x + p.width < -30) {
       pipes.splice(i, 1);
     }
   }
 }
 
-function drawGame() {
-  // Festive sky gradient
-  const sky = gctx.createLinearGradient(0, 0, 0, H);
-  sky.addColorStop(0, "#102a43");
-  sky.addColorStop(1, "#243b53");
-  gctx.fillStyle = sky;
-  gctx.fillRect(0, 0, W, H);
+function drawCloud(x, y, scale) {
+  gctx.save();
+  gctx.translate(x, y);
+  gctx.scale(scale, scale);
+  gctx.fillStyle = "rgba(255, 255, 255, 0.88)";
+  gctx.beginPath();
+  gctx.arc(0, 0, 22, 0, Math.PI * 2);
+  gctx.arc(20, -6, 26, 0, Math.PI * 2);
+  gctx.arc(44, 0, 20, 0, Math.PI * 2);
+  gctx.fill();
+  gctx.restore();
+}
 
-  // Subtle target height line when pitching
-  if (state === "playing" && player.hasVoice) {
-    gctx.save();
-    gctx.setLineDash([6, 6]);
-    gctx.strokeStyle = "rgba(255, 209, 102, 0.45)";
+function drawGame() {
+  // Classic sky gradient
+  const skyGrad = gctx.createLinearGradient(0, 0, 0, GROUND_Y);
+  skyGrad.addColorStop(0, "#4ec0ca");
+  skyGrad.addColorStop(1, "#b8f1f5");
+  gctx.fillStyle = skyGrad;
+  gctx.fillRect(0, 0, W, GROUND_Y);
+
+  // Clouds
+  for (const c of clouds) {
+    const cx = ((c.x - bgOffset * 0.45) % (W + 140) + (W + 140)) % (W + 140) - 70;
+    drawCloud(cx, c.y, c.scale);
+  }
+
+  // Classic distant city/bush silhouette
+  gctx.fillStyle = "#8cd993";
+  for (let x = -bgOffset; x < W + 80; x += 80) {
     gctx.beginPath();
-    gctx.moveTo(player.x - 30, player.targetY);
-    gctx.lineTo(W, player.targetY);
+    gctx.arc(x + 20, GROUND_Y, 34, Math.PI, 0);
+    gctx.arc(x + 56, GROUND_Y, 26, Math.PI, 0);
+    gctx.fill();
+  }
+
+  // Subtle target line while steering with voice/key
+  if (state === "playing" && bird.hasVoice) {
+    gctx.save();
+    gctx.setLineDash([5, 5]);
+    gctx.strokeStyle = "rgba(255, 255, 255, 0.65)";
+    gctx.lineWidth = 1.5;
+    gctx.beginPath();
+    gctx.moveTo(bird.x, bird.targetY);
+    gctx.lineTo(W, bird.targetY);
     gctx.stroke();
     gctx.restore();
   }
 
-  // Snowflakes
-  gctx.fillStyle = "rgba(255, 255, 255, 0.8)";
-  for (const flake of snow) {
+  // Classic green pipes with lip caps
+  for (const p of pipes) {
+    const lipH = 24;
+    const lipOverhang = 5;
+
+    // Top pipe body
+    const topGrad = gctx.createLinearGradient(p.x, 0, p.x + p.width, 0);
+    topGrad.addColorStop(0, "#558c22");
+    topGrad.addColorStop(0.35, "#9ce659");
+    topGrad.addColorStop(1, "#437018");
+    gctx.fillStyle = topGrad;
+    gctx.strokeStyle = "#2c241b";
+    gctx.lineWidth = 2.5;
+
+    const topBodyH = Math.max(0, p.topH - lipH);
+    gctx.fillRect(p.x, 0, p.width, topBodyH);
+    gctx.strokeRect(p.x, -2, p.width, topBodyH + 2);
+
+    // Top pipe lip
+    gctx.fillRect(p.x - lipOverhang, topBodyH, p.width + lipOverhang * 2, lipH);
+    gctx.strokeRect(p.x - lipOverhang, topBodyH, p.width + lipOverhang * 2, lipH);
+
+    // Bottom pipe body
+    const botBodyY = p.bottomY + lipH;
+    const botBodyH = Math.max(0, GROUND_Y - botBodyY);
+    gctx.fillRect(p.x, botBodyY, p.width, botBodyH);
+    gctx.strokeRect(p.x, botBodyY, p.width, botBodyH + 2);
+
+    // Bottom pipe lip
+    gctx.fillRect(p.x - lipOverhang, p.bottomY, p.width + lipOverhang * 2, lipH);
+    gctx.strokeRect(p.x - lipOverhang, p.bottomY, p.width + lipOverhang * 2, lipH);
+  }
+
+  // Classic scrolling ground strip
+  gctx.fillStyle = "#ded895";
+  gctx.fillRect(0, GROUND_Y, W, GROUND_H);
+
+  // Top grass band on ground with diagonal stripes
+  gctx.fillStyle = "#73bf2e";
+  gctx.fillRect(0, GROUND_Y, W, 18);
+
+  gctx.save();
+  gctx.beginPath();
+  gctx.rect(0, GROUND_Y, W, 18);
+  gctx.clip();
+  gctx.fillStyle = "#9ce659";
+  for (let gx = -36 - groundOffset; gx < W + 36; gx += 36) {
     gctx.beginPath();
-    gctx.arc(flake.x, flake.y, flake.r, 0, Math.PI * 2);
+    gctx.moveTo(gx, GROUND_Y + 18);
+    gctx.lineTo(gx + 14, GROUND_Y);
+    gctx.lineTo(gx + 26, GROUND_Y);
+    gctx.lineTo(gx + 12, GROUND_Y + 18);
+    gctx.closePath();
     gctx.fill();
   }
+  gctx.restore();
 
-  // Festive candy-striped / evergreen tubes
-  for (const p of pipes) {
-    gctx.fillStyle = "#2b9348";
-    gctx.fillRect(p.x, 0, p.width, p.topHeight);
-    gctx.fillRect(p.x, p.bottomY, p.width, H - p.bottomY);
+  gctx.strokeStyle = "#2c241b";
+  gctx.lineWidth = 2.5;
+  gctx.beginPath();
+  gctx.moveTo(0, GROUND_Y);
+  gctx.lineTo(W, GROUND_Y);
+  gctx.moveTo(0, GROUND_Y + 18);
+  gctx.lineTo(W, GROUND_Y + 18);
+  gctx.stroke();
 
-    // Festive red/gold trim caps
-    gctx.fillStyle = "#d62828";
-    gctx.fillRect(p.x - 4, p.topHeight - 16, p.width + 8, 16);
-    gctx.fillRect(p.x - 4, p.bottomY, p.width + 8, 16);
-  }
-
-  // Player bird / festive flyer
+  // Classic bird
   gctx.save();
-  gctx.translate(player.x, player.y);
-  const tilt = Math.max(-0.45, Math.min(0.45, player.vy * 0.08));
-  gctx.rotate(tilt);
+  gctx.translate(bird.x, bird.y);
+  const angle = Math.max(-0.45, Math.min(0.85, bird.vy * 0.08));
+  gctx.rotate(angle);
 
-  gctx.fillStyle = player.hasVoice ? "#ffd166" : "#90e0ef";
+  // Bird body
+  gctx.fillStyle = "#f8d548";
+  gctx.strokeStyle = "#2c241b";
+  gctx.lineWidth = 2.4;
   gctx.beginPath();
-  gctx.arc(0, 0, player.radius, 0, Math.PI * 2);
+  gctx.arc(0, 0, bird.radius, 0, Math.PI * 2);
+  gctx.fill();
+  gctx.stroke();
+
+  // Eye
+  gctx.fillStyle = "#ffffff";
+  gctx.beginPath();
+  gctx.arc(6, -4, 5.5, 0, Math.PI * 2);
+  gctx.fill();
+  gctx.stroke();
+
+  gctx.fillStyle = "#2c241b";
+  gctx.beginPath();
+  gctx.arc(7.5, -4, 2.3, 0, Math.PI * 2);
   gctx.fill();
 
-  // Santa cap accent
-  gctx.fillStyle = "#e63946";
+  // Beak
+  gctx.fillStyle = "#f36f21";
   gctx.beginPath();
-  gctx.moveTo(-14, -10);
-  gctx.lineTo(8, -26);
-  gctx.lineTo(15, -10);
+  gctx.moveTo(11, 0);
+  gctx.lineTo(23, 3);
+  gctx.lineTo(11, 8);
   gctx.closePath();
   gctx.fill();
+  gctx.stroke();
 
-  // Eye & beak
-  gctx.fillStyle = "#102a43";
+  // Flapping wing
+  const wingOffset = Math.sin(bird.wingPhase) * 4;
+  gctx.fillStyle = "#fff6b3";
   gctx.beginPath();
-  gctx.arc(6, -3, 3, 0, Math.PI * 2);
+  gctx.ellipse(-4, 2 + wingOffset * 0.4, 8, 5.2, -0.25, 0, Math.PI * 2);
   gctx.fill();
-
-  gctx.fillStyle = "#f77f00";
-  gctx.beginPath();
-  gctx.moveTo(16, 0);
-  gctx.lineTo(26, 4);
-  gctx.lineTo(16, 8);
-  gctx.closePath();
-  gctx.fill();
+  gctx.stroke();
 
   gctx.restore();
 }
@@ -390,27 +501,34 @@ function drawVisualizer() {
   const vh = vizCanvas.height;
   vctx.clearRect(0, 0, vw, vh);
 
+  // Subtle retro grid lines
+  vctx.strokeStyle = "rgba(44, 36, 27, 0.14)";
+  vctx.lineWidth = 1;
+  vctx.beginPath();
+  vctx.moveTo(0, vh * 0.5);
+  vctx.lineTo(vw, vh * 0.5);
+  vctx.stroke();
+
   if (!micEnabled || !freqData) {
-    vctx.fillStyle = "#7ea1bf";
-    vctx.font = "13px system-ui, sans-serif";
-    vctx.fillText("Live frequency visualizer activates when microphone starts.", 16, vh / 2 + 4);
+    vctx.fillStyle = "#2c241b";
+    vctx.font = "bold 12px 'Trebuchet MS', sans-serif";
+    vctx.fillText("Enable microphone to see live frequency bars (or use W / S / Space).", 14, vh / 2 + 4);
     return;
   }
 
-  const barCount = 64;
-  const step = Math.floor(freqData.length / barCount);
-  const barWidth = vw / barCount;
+  const bars = 64;
+  const step = Math.max(1, Math.floor(freqData.length / bars));
+  const barW = vw / bars;
 
-  for (let i = 0; i < barCount; i++) {
-    const val = freqData[i * step] / 255;
-    const barHeight = val * (vh - 14);
-    const x = i * barWidth;
-    const y = vh - barHeight;
+  for (let i = 0; i < bars; i++) {
+    const norm = freqData[i * step] / 255;
+    const h = Math.max(3, norm * (vh - 10));
+    const x = i * barW;
+    const y = vh - h;
 
-    // Festive red-to-gold-to-mint gradient across spectrum
-    const hue = 15 + (i / barCount) * 125;
-    vctx.fillStyle = `hsl(${hue}, 85%, 58%)`;
-    vctx.fillRect(x + 1, y, Math.max(2, barWidth - 2), barHeight);
+    // Classic arcade palette bars: pipe green -> gold -> orange
+    vctx.fillStyle = norm > 0.65 ? "#e86101" : norm > 0.3 ? "#f8d548" : "#558c22";
+    vctx.fillRect(x + 1, y, Math.max(2, barW - 2), h);
   }
 }
 
@@ -426,17 +544,14 @@ startBtn.addEventListener("click", async () => {
   resetGame();
 });
 
-// Quick click/tap test nudge on canvas
-gameCanvas.addEventListener("pointerdown", () => {
-  if (state === "playing" && !micEnabled) {
-    player.hasVoice = true;
-    player.targetY = Math.max(60, player.y - 75);
-  }
-});
-
 window.addEventListener("keydown", (e) => {
   if (e.key === "ArrowUp" || e.key === "w" || e.key === "W") keys.up = true;
   if (e.key === "ArrowDown" || e.key === "s" || e.key === "S") keys.down = true;
+  if (e.code === "Space" && state === "playing") {
+    e.preventDefault();
+    bird.hasVoice = true;
+    bird.targetY = Math.max(48, bird.y - 68);
+  }
 });
 
 window.addEventListener("keyup", (e) => {
